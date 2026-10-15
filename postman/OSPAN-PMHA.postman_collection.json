@@ -1,0 +1,196 @@
+{
+  "info": {
+    "name": "OSPAN - Plan Médico Hospital Alemán (PMHA)",
+    "description": "Validación de asociado por número de documento contra el WS del PMHA.\n\n1) WS PMHA directo: el circuito tal cual lo documentó el PMHA (token Basic -> Bearer -> datosSociosNrodoc).\n2) Backend OSPAN: el conector ya armado, que maneja el token solo.\n\nUsar con el environment 'OSPAN - PMHA'.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. WS PMHA directo",
+      "item": [
+        {
+          "name": "1.1 Pedir token (client_credentials)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('trae access_token', () => pm.expect(j.access_token).to.be.a('string'));",
+                  "pm.environment.set('pmha_access_token', j.access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Basic {{pmha_basic_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{pmha_base_url}}/oauth/token?grant_type=client_credentials",
+              "host": [
+                "{{pmha_base_url}}"
+              ],
+              "path": [
+                "oauth",
+                "token"
+              ],
+              "query": [
+                {
+                  "key": "grant_type",
+                  "value": "client_credentials"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "1.2 Datos de socio por documento",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Si no hay access_token guardado, lo pide antes de llamar al WS.",
+                  "if (!pm.environment.get('pmha_access_token')) {",
+                  "  pm.sendRequest({",
+                  "    url: pm.environment.get('pmha_base_url') + '/oauth/token?grant_type=client_credentials',",
+                  "    method: 'POST',",
+                  "    header: { 'Authorization': 'Basic ' + pm.environment.get('pmha_basic_token') }",
+                  "  }, (err, res) => {",
+                  "    if (!err && res.code === 200) pm.environment.set('pmha_access_token', res.json().access_token);",
+                  "  });",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Paso 5 de la doc del PMHA: 401 = bearer vencido. Se borra para que el próximo envío pida otro.",
+                  "if (pm.response.code === 401) {",
+                  "  pm.environment.unset('pmha_access_token');",
+                  "  console.log('Bearer vencido: volvé a enviar el request y se renueva solo.');",
+                  "}",
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success = 1', () => pm.expect(pm.response.json().success).to.eql(1));",
+                  "const j = pm.response.json();",
+                  "if (j.validacion === 1) console.log('Estado:', j.estado); else console.log(j.mensajeValidacion);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{pmha_access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"ingNrodoc\": {{documento}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{pmha_base_url}}/ospan/datosSociosNrodoc",
+              "host": [
+                "{{pmha_base_url}}"
+              ],
+              "path": [
+                "ospan",
+                "datosSociosNrodoc"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Backend OSPAN (conector)",
+      "item": [
+        {
+          "name": "2.1 Validar asociado PMHA",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('trae estado normalizado', () => pm.expect(j.estado).to.be.a('string'));",
+                  "console.log(j.documento, '->', j.estado, j.habilitado ? '(HABILITADO)' : '(no habilitado)');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{backend_base_url}}/api/pmha/socios/{{documento}}",
+              "host": [
+                "{{backend_base_url}}"
+              ],
+              "path": [
+                "api",
+                "pmha",
+                "socios",
+                "{{documento}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "2.2 Documento inválido (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{backend_base_url}}/api/pmha/socios/abc123",
+              "host": [
+                "{{backend_base_url}}"
+              ],
+              "path": [
+                "api",
+                "pmha",
+                "socios",
+                "abc123"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
