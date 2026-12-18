@@ -105,6 +105,7 @@ scripts/
   reprocesarBundles.ts               Recalcula el fhir_bundle guardado de ordenes ya sincronizadas con un mapper viejo (npm run reprocesar-bundles)
   reprocesarTurnos.ts                Idem para turnos (npm run reprocesar-turnos)
   reprocesarEvoluciones.ts          Idem para evoluciones (npm run reprocesar-evoluciones)
+  backfillAdjuntos.ts                Re-pide a Pegasus en vivo las ordenes viejas sin AdjuntosDetalle (npm run backfill-adjuntos)
 postman/                             Colección + environment
 ```
 
@@ -192,6 +193,19 @@ npm run reprocesar-turnos
 npm run reprocesar-evoluciones
 ```
 
+**`npm run backfill-adjuntos`** (agregado 2026-12-18) es distinto a los de
+arriba: para las órdenes sincronizadas ANTES de que Pegasus empezara a
+mandar `AdjuntosDetalle`, no alcanza con recalcular a partir de lo ya
+guardado (el campo simplemente no estaba) -- hay que volver a pedirle esa
+orden puntual a Pegasus en vivo. Correrlo una vez después de este
+despliegue; es seguro re-ejecutarlo (no hace nada si ya no quedan
+candidatas). Ver `backfillAdjuntosDetalle()` en `ordenMedicaRepo.ts` para
+el detalle completo de por qué hace falta.
+
+```bash
+npm run backfill-adjuntos
+```
+
 Para desarrollo local sin tocar la base real, `db/dev-seed-padron.sql`
 crea un schema `padron` de juguete con la misma forma (columnas) que el
 real, con un par de filas ficticias.
@@ -257,6 +271,7 @@ distingue esos dos casos a propósito, así que este backend tampoco.
 | `/back-office/ordenes/:id[?fresh=1]` | **2.3, 2.4** | Una orden puntual por `IdOrdenMedica` (local-first, o en vivo vía `GET /ordenesmedicas/{id}` + persistir) |
 | `/back-office/reportes?desde=&hasta=` | **2.6** | Órdenes por profesional y por estado |
 | `/back-office/reportes/profesional?medico=&desde=&hasta=` | **2.6** | Detalle de las órdenes de un profesional, con links "Ver paciente" (`/back-office/estudios`, por `id_hub` o `id_paciente` según tenga) y "Ver orden" (`/back-office/ordenes/:id`) |
+| `/back-office/adjuntos/proxy?url=...` | **2.5** | Proxy interno (agregado 2026-12-18): pide un adjunto a Pegasus con el header `Authorization: Bearer <token>` y lo retransmite -- ver advertencia de "Adjuntos" más abajo. Solo acepta URLs bajo el host de `PEGASUS_BASE_URL`, nunca un host externo. |
 
 ## Persistencia versionada por estado (2.4)
 
@@ -331,15 +346,29 @@ explícitamente no publicarlas, no mandarlas por mail y no guardarlas en
 logs.
 
 Desde esa fecha cada orden trae además `AdjuntosDetalle`: los mismos
-archivos, identificados (`Nombre`) y con `UrlConToken` — una URL que baja
-el archivo autenticado con el mismo token de la API, en vez del link
-directo sin credenciales. El mapper (`documentReference.ts`) prioriza
-`AdjuntosDetalle`/`UrlConToken` siempre que la orden lo traiga, y cae al
-`Adjuntos` viejo (sin token) solo si una orden no lo tiene todavía
-(sincronizada antes de este cambio, por ejemplo). La ficha de estudios
-sigue sin proxear ni descargar el archivo — el link/thumbnail apunta
-directo a la URL que haya quedado en el `DocumentReference` (con o sin
-token), así que nunca pasa por los logs de este backend.
+archivos, identificados (`Nombre`) y con `UrlConToken`. El mapper
+(`documentReference.ts`) prioriza `AdjuntosDetalle`/`UrlConToken` siempre
+que la orden lo traiga, y cae al `Adjuntos` viejo (sin token) solo si una
+orden no lo tiene todavía.
+
+**Importante (confirmado 2026-12-18 contra producción, corrigiendo lo que
+se había asumido al principio):** `UrlConToken`, a pesar del nombre, **no**
+es un link ya autenticado que se pueda poner directo en un `href`/`src`
+del navegador — es un endpoint más de la API de Pegasus (mismo host que
+`PEGASUS_BASE_URL`, sin token en la query string) que exige el mismo
+header `Authorization: Bearer <token>` que el resto de la API. Abrirlo
+directo da `401 Falta el header 'Authorization: Bearer <token>'.`. Por
+eso el back office **nunca** linkea esta URL directo: la ficha de
+estudios arma el link hacia `/back-office/adjuntos/proxy?url=...` (ver
+tabla de rutas arriba), que lo pide server-side con el token y retransmite
+el binario tal cual — el `Adjuntos` viejo (otro host, sin auth) sigue
+yendo directo, sin pasar por el proxy, como siempre.
+
+Las órdenes que ya estaban sincronizadas ANTES de este cambio no tienen
+`AdjuntosDetalle` en su `raw_pegasus` guardado (el campo no existía
+todavía cuando se sincronizaron) y un sync normal no las vuelve a tocar
+si su `IdEstado` no cambió — hace falta `npm run backfill-adjuntos` una
+vez para traerles el campo nuevo (ver sección de scripts arriba).
 
 ## Mapeo Pegasus → FHIR R4
 

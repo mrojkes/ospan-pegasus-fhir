@@ -13,7 +13,8 @@
     "migrate": "tsx scripts/migrate.ts",
     "reprocesar-bundles": "tsx scripts/reprocesarBundles.ts",
     "reprocesar-turnos": "tsx scripts/reprocesarTurnos.ts",
-    "reprocesar-evoluciones": "tsx scripts/reprocesarEvoluciones.ts"
+    "reprocesar-evoluciones": "tsx scripts/reprocesarEvoluciones.ts",
+    "backfill-adjuntos": "tsx scripts/backfillAdjuntos.ts"
   },
   "dependencies": {
     "@types/nodemailer": "^8.0.1",
