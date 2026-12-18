@@ -11,7 +11,9 @@
     "typecheck": "tsc --noEmit",
     "test:mock": "tsx scripts/testWithMock.ts",
     "migrate": "tsx scripts/migrate.ts",
-    "reprocesar-bundles": "tsx scripts/reprocesarBundles.ts"
+    "reprocesar-bundles": "tsx scripts/reprocesarBundles.ts",
+    "reprocesar-turnos": "tsx scripts/reprocesarTurnos.ts",
+    "reprocesar-evoluciones": "tsx scripts/reprocesarEvoluciones.ts"
   },
   "dependencies": {
     "@types/nodemailer": "^8.0.1",

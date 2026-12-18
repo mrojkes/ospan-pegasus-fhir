@@ -20,10 +20,18 @@ Dos capas, dos momentos:
   fecha (`/porfecha`, todas las coberturas), por documento del tutor
   (`/pacientes`) y por paciente (`/pacientes/{idPaciente}/ordenes`, única
   vía para mascotas que no son de OSPAN).
+- **Turnos y Evoluciones** (2026-12-17, nuevo): `GET
+  /api/pacientes/{idPaciente}/turnos` y `GET
+  /api/pacientes/{idPaciente}/evoluciones` -- mismo token, namespace
+  propio (no es parte de `/api/ordenesmedicas/*`). Transformados a
+  **Appointment** / **Composition** (FHIR R4) y persistidos versionados
+  igual que las órdenes. Se muestran en la misma ficha de estudios.
 - Transformación de cada orden médica a un **Bundle FHIR R4**.
 - Persistencia **versionada por estado** en Postgres (schema `fhir_repo`,
   propio de este backend): cada vez que una orden cambia de estado
-  (`IdEstado`) se guarda una fila nueva, nunca se pisa la anterior.
+  (`IdEstado`) se guarda una fila nueva, nunca se pisa la anterior. Mismo
+  criterio para turnos (por `IdEstado`) y evoluciones (por cambio de
+  contenido, ver sección de persistencia más abajo).
 - Búsqueda de paciente cruzando el **padrón OSPAN/OMINT** (schema
   `padron`, de solo lectura) con Pegasus en vivo.
 - Ficha de estudios: local-first (si ya está sincronizado, no vuelve a
@@ -42,9 +50,12 @@ Dos capas, dos momentos:
 - El back office es intencionalmente simple (server-side, sin JS de
   cliente más allá de los `<form>`) — prioriza tener la demo andando
   rápido sobre la prolijidad visual.
-- Queda un supuesto sin confirmar todavía (ver sección "Supuestos a
+- Quedan supuestos sin confirmar todavía (ver sección "Supuestos a
   confirmar" más abajo): la forma exacta de la respuesta de
-  `/pacientes/{idPaciente}/ordenes` (la doc no la muestra completa).
+  `/pacientes/{idPaciente}/ordenes`, y el shape completo + tabla de
+  estados de `/pacientes/{idPaciente}/turnos` y `/evoluciones` (la doc de
+  estos dos vive en un panel con login propio, todavía no se pudo leer
+  directo -- se modelaron a partir de la descripción en texto).
 
 ## Estructura del repo
 
@@ -59,17 +70,25 @@ src/
       padronTypes.ts                Tipos de padron.patient / padron.related_person
       padronQueries.ts               Queries de búsqueda (solo lectura)
   fhir/
-    types/r4.ts                     Subset de tipos FHIR R4
+    types/r4.ts                     Subset de tipos FHIR R4 (incluye Appointment, Composition, Location)
     mappers/                        Pegasus -> FHIR (ver README original de cada mapper)
+      appointment.ts                 Turno -> Appointment (+ Location de la sede)
+      composition.ts                 Evolucion -> Composition
   persistence/
     db.ts                           Pool de Postgres (un solo host, schemas padron + fhir_repo)
+    canonico.ts                      JSON.stringify con claves ordenadas (para detectar "sin cambios" en reprocesos)
     ordenMedicaRepo.ts               Upsert versionado, consultas, reportes, log de syncs
+    turnoRepo.ts                     Idem para turnos (versionado por IdEstado)
+    evolucionRepo.ts                 Idem para evoluciones (versionado por cambio de contenido)
   services/
     syncPorFecha.ts                  Job de sync por fecha (2.1)
     patientSearch.ts                 Búsqueda de paciente combinada padrón + Pegasus (2.2)
     estudios.ts                      Local-first / vivo + persistir (2.3, 2.4)
+    turnos.ts                        Idem para turnos (requiere IdPaciente resuelto)
+    evoluciones.ts                   Idem para evoluciones
   routes/
-    ordenesMedicas.ts                API JSON (proxy crudo + FHIR)
+    ordenesMedicas.ts                API JSON (proxy crudo + FHIR) de órdenes médicas
+    turnosEvoluciones.ts             API JSON (proxy crudo + FHIR) de turnos y evoluciones
     backOffice.ts                    Back office server-side (HTML)
   views/
     layout.ts                        Layout HTML + helpers (nav, badges, escape)
@@ -77,12 +96,15 @@ src/
   index.ts                           Bootstrap del server
 db/
   001-fhir-repo-schema.sql           Migración del schema fhir_repo (IF NOT EXISTS, seguro re-ejecutar)
+  007-turnos-evoluciones.sql         Migración de turno_snapshot / evolucion_snapshot (mismo patrón que 001)
   dev-seed-padron.sql                Mock del schema padron, SOLO para desarrollo local
 scripts/
   testWithMock.ts                    Prueba los mappers FHIR sin red
   mockPegasusServer.ts               Mock local de la API de Pegasus, SOLO para desarrollo
   migrate.ts                         Corre las migraciones de db/*.sql contra HEALTHCARE_DB_* (npm run migrate)
   reprocesarBundles.ts               Recalcula el fhir_bundle guardado de ordenes ya sincronizadas con un mapper viejo (npm run reprocesar-bundles)
+  reprocesarTurnos.ts                Idem para turnos (npm run reprocesar-turnos)
+  reprocesarEvoluciones.ts          Idem para evoluciones (npm run reprocesar-evoluciones)
 postman/                             Colección + environment
 ```
 
@@ -129,7 +151,7 @@ vive el schema `padron` — pero en un schema **propio y separado**,
 con `HEALTHCARE_DB_*` ya configurado (`.env` o Secrets):
 
 ```bash
-npm run migrate   # corre db/001-fhir-repo-schema.sql -- idempotente, seguro re-ejecutarlo
+npm run migrate   # corre db/*.sql en orden (001...007) -- idempotente, seguro re-ejecutarlo
 ```
 
 Si da error de permisos en `CREATE EXTENSION pgcrypto`, el usuario de la
@@ -160,6 +182,15 @@ npm run reprocesar-bundles
 Es seguro correrlo las veces que haga falta — si una orden ya tiene el
 bundle al día, no la toca. Conviene correrlo una vez después de cada
 despliegue que incluya un cambio en `src/fhir/mappers/*`.
+
+Mismo mecanismo para turnos y evoluciones (recalculan `fhir_resource` --
+Appointment / Composition -- a partir del `raw_pegasus` ya guardado, sin
+crear versión nueva):
+
+```bash
+npm run reprocesar-turnos
+npm run reprocesar-evoluciones
+```
 
 Para desarrollo local sin tocar la base real, `db/dev-seed-padron.sql`
 crea un schema `padron` de juguete con la misma forma (columnas) que el
@@ -205,6 +236,10 @@ npm run dev
 | GET | `/api/pegasus/ordenesmedicas/pacientes/:idPaciente/ordenes` | Proxy crudo, historial completo de un paciente puntual |
 | GET | `/api/fhir/ordenesmedicas?id_hub=...` | Igual que el listado por id_hub, como Bundle FHIR |
 | GET | `/api/fhir/ordenesmedicas/:id?id_hub=...` | Igual que el detalle, como Bundle FHIR |
+| GET | `/api/pegasus/pacientes/:idPaciente/turnos` | Proxy crudo de turnos del paciente (namespace propio, no es `/ordenesmedicas/*`) |
+| GET | `/api/pegasus/pacientes/:idPaciente/evoluciones?tipo=...` | Proxy crudo de evoluciones (`tipo` opcional acota a un `TipoNombre`) |
+| GET | `/api/fhir/pacientes/:idPaciente/turnos` | Turnos como Bundle FHIR (un `Appointment` por turno) |
+| GET | `/api/fhir/pacientes/:idPaciente/evoluciones?tipo=...` | Evoluciones como Bundle FHIR (un `Composition` por evolución) |
 
 Los errores de Pegasus (401/403/404/etc.) se devuelven tal cual, con el
 mismo código HTTP — incluido el 404 que, según la doc, puede significar
@@ -218,7 +253,7 @@ distingue esos dos casos a propósito, así que este backend tampoco.
 | `/back-office` | — | Inicio, navegación |
 | `/back-office/sync` (GET form, POST acción) | **2.1** | Sincroniza por fecha (`/porfecha`) y persiste versionado |
 | `/back-office/pacientes?documento=\|id_hub=\|nombre=` | **2.2** | Busca paciente cruzando padrón + Pegasus |
-| `/back-office/estudios?id_hub=\|id_paciente=\|tutor_documento=[&fresh=1]` | **2.3, 2.4, 2.5** | Ficha de estudios: local-first, o en vivo + persistir; adjuntos con link/preview; historial de versiones |
+| `/back-office/estudios?id_hub=\|id_paciente=\|tutor_documento=[&fresh=1]` | **2.3, 2.4, 2.5** | Ficha de estudios: órdenes, turnos y evoluciones -- local-first, o en vivo + persistir; adjuntos con link/preview (`UrlConToken` si está); historial de versiones. Si solo vino `id_hub`, el `IdPaciente` para turnos/evoluciones se resuelve de la primera orden ya sincronizada |
 | `/back-office/ordenes/:id[?fresh=1]` | **2.3, 2.4** | Una orden puntual por `IdOrdenMedica` (local-first, o en vivo vía `GET /ordenesmedicas/{id}` + persistir) |
 | `/back-office/reportes?desde=&hasta=` | **2.6** | Órdenes por profesional y por estado |
 | `/back-office/reportes/profesional?medico=&desde=&hasta=` | **2.6** | Detalle de las órdenes de un profesional, con links "Ver paciente" (`/back-office/estudios`, por `id_hub` o `id_paciente` según tenga) y "Ver orden" (`/back-office/ordenes/:id`) |
@@ -242,6 +277,25 @@ la que dispare un cron/scheduled task más adelante): tipo, parámetros,
 cuántas órdenes trajo Pegasus, cuántas versiones nuevas, si terminó ok o
 con error.
 
+**Turnos y evoluciones (2026-12-17)** siguen el mismo patrón, en sus
+propias tablas (`fhir_repo.turno_snapshot` / `evolucion_snapshot`, vistas
+`turno_actual` / `evolucion_actual` -- ver `db/007-turnos-evoluciones.sql`):
+
+- **Turnos**: versionado por `IdEstado` (Confirmado/Cancelado/Realizado/
+  etc.), igual criterio que órdenes médicas.
+- **Evoluciones**: NO tienen un `IdEstado` propio -- se versiona por
+  **cambio de contenido** (compara el `raw_pegasus` completo contra la
+  última versión guardada), por si Pegasus llega a permitir corregir una
+  evolución ya cargada. En la práctica, si nunca se edita, nunca inserta
+  una segunda versión.
+- El `fhir_resource` guardado en cada fila (un `Appointment` o un
+  `Composition`, no un Bundle -- cada turno/evolución es un único recurso
+  FHIR, a diferencia de una orden médica que genera varios) es un dato
+  **derivado**, igual que `fhir_bundle` en órdenes médicas: se recalcula
+  con `npm run reprocesar-turnos` / `reprocesar-evoluciones` después de un
+  cambio en `appointment.ts` / `composition.ts`, sin tocar `version` ni el
+  historial.
+
 ## Búsqueda de paciente (2.2) y ficha de estudios (2.3)
 
 La búsqueda por documento del tutor consulta **en paralelo** el padrón
@@ -260,15 +314,32 @@ Una vez elegido el paciente, la ficha de estudios:
    para su historial) — y **persiste todo antes de mostrarlo**.
 3. El link "forzar traer en vivo de Pegasus" fuerza el paso 2 aunque ya
    haya datos locales, por si se quiere refrescar a mano.
+4. Turnos y evoluciones del mismo paciente se muestran debajo, con el
+   mismo criterio local-first/vivo -- ver `services/turnos.ts` y
+   `services/evoluciones.ts`. Como esos dos endpoints de Pegasus solo
+   aceptan `IdPaciente` (nunca `id_hub`), si la ficha se abrió solo con
+   `id_hub` el `IdPaciente` se resuelve de la primera orden médica ya
+   sincronizada; si la mascota no tiene ninguna orden todavía, no hay
+   forma de resolverlo y la ficha lo avisa en vez de fallar.
 
-## Adjuntos (2.5): cuidado con las URLs
+## Adjuntos (2.5): `Adjuntos` (sin token) vs. `AdjuntosDetalle` (con token)
 
-Los links de `Adjuntos` **no llevan token** — cualquiera que tenga la URL
-accede al estudio, para siempre, sin registro. La doc de Pegasus pide
+Hasta 2026-12-17, la única vía era `Adjuntos` (`string[]`): URLs directas
+al repositorio, **sin token** — cualquiera que tenga la URL accede al
+estudio, para siempre, sin registro. La doc de Pegasus pide
 explícitamente no publicarlas, no mandarlas por mail y no guardarlas en
-logs. La ficha de estudios las muestra como link (PDF) o thumbnail
-(imagen) apuntando **directo** a la URL de Pegasus — este backend no las
-proxea ni las descarga, así que nunca pasan por sus logs.
+logs.
+
+Desde esa fecha cada orden trae además `AdjuntosDetalle`: los mismos
+archivos, identificados (`Nombre`) y con `UrlConToken` — una URL que baja
+el archivo autenticado con el mismo token de la API, en vez del link
+directo sin credenciales. El mapper (`documentReference.ts`) prioriza
+`AdjuntosDetalle`/`UrlConToken` siempre que la orden lo traiga, y cae al
+`Adjuntos` viejo (sin token) solo si una orden no lo tiene todavía
+(sincronizada antes de este cambio, por ejemplo). La ficha de estudios
+sigue sin proxear ni descargar el archivo — el link/thumbnail apunta
+directo a la URL que haya quedado en el `DocumentReference` (con o sin
+token), así que nunca pasa por los logs de este backend.
 
 ## Mapeo Pegasus → FHIR R4
 
@@ -285,6 +356,9 @@ proxea ni las descarga, así que nunca pasan por sus logs.
 | Informe / resultados | **DiagnosticReport** | Distingue "Realizada" (3) de "Realizada, informe pendiente" (5). |
 | Adjuntos | **DocumentReference** | Ver advertencia de arriba. |
 | `Importe` / `ImporteTotal` | *(no mapeado)* | Pegasus devuelve 0 en todos los casos por ahora. |
+| Turno (`IdTurno`, `FechaHora`, `IdEstado`, sede, especialidad, profesional) | **Appointment** | `status` sale de adivinar por texto de `EstadoNombre` (no hay tabla de códigos confirmada todavía) + extensión `estado-origen-pegasus` sin pérdida, mismo criterio que `ServiceRequest`. Participantes: Patient, Practitioner (profesional), Location (sede). |
+| Sede del turno | **Location** | A diferencia de la Sucursal de órdenes (Organization), acá se modela como Location -- un lugar físico, no una organización. |
+| Evolución (`EvolucionRaw`, `EvolucionTexto`, `TipoNombre`) | **Composition** | El HTML de `EvolucionRaw` va tal cual en la `Narrative` de la sección (mismo criterio de confianza que `EvoOrdenMedica`). `TipoNombre` viaja en `Composition.type` -- incluye notas internas del personal, no solo evoluciones clínicas sobre la mascota (ver nota en pegasusTypes.ts). |
 
 ### Estados de la orden (`IdEstado`) → `ServiceRequest.status`
 
@@ -333,6 +407,21 @@ lectura para este backend).
   el listado"). Se modeló igual que `/porfecha` (`{ cantidad, ordenes[] }`)
   por consistencia — hay que confirmarlo contra una respuesta real y
   ajustar `PegasusOrdenesPorPacienteResponse` si hace falta.
+- **Shape completo y tabla de estados de Turnos y Evoluciones
+  (2026-12-17).** La doc de estos dos endpoints vive en un panel con
+  login propio de Marcelo (`https://api-panda.aplicacionmedica.site`),
+  todavía no se pudo leer directo. `PegasusTurno` / `PegasusEvolucion`
+  (ver `pegasusTypes.ts`) se modelaron a partir de la descripción en
+  texto, con los mismos nombres de campo que el resto de la API
+  (PascalCase, `Id<Entidad>`/`<Entidad>Nombre`) — **a confirmar contra una
+  respuesta real** la primera vez que se use contra Pegasus de verdad, en
+  especial: la tabla completa de códigos de `IdEstado` de un turno (hoy
+  `appointment.ts` *adivina* el `Appointment.status` por texto de
+  `EstadoNombre`, no por código — ver `adivinarStatus`), y si
+  `AgendaNombre`/`IdAgenda` es un campo real o se infirió de más.
+- **Qué `TipoNombre` son notas internas vs. clínicas, en Evoluciones.**
+  No hay un enum confirmado todavía — el back office muestra todas con su
+  `TipoNombre` visible en vez de intentar adivinar cuáles ocultar.
 
 `HEALTHCARE_DB_NAME` es `ospan` (confirmado por Marcelo vía las
 propiedades de conexión de pgAdmin).
