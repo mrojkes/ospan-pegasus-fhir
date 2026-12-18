@@ -4,7 +4,13 @@
  * ver que el resultado sea razonable. No pega la red.
  */
 import { mapOrdenToBundle, mapOrdenesToBundle } from "../src/fhir/mappers/bundle";
-import type { PegasusOrdenMedica } from "../src/adapters/pegasus/pegasusTypes";
+import { mapTurnoToAppointment } from "../src/fhir/mappers/appointment";
+import { mapEvolucionToComposition } from "../src/fhir/mappers/composition";
+import type {
+  PegasusOrdenMedica,
+  PegasusTurno,
+  PegasusEvolucion,
+} from "../src/adapters/pegasus/pegasusTypes";
 
 const ordenEjemplo: PegasusOrdenMedica = {
   IdOrdenMedica: 36988,
@@ -97,3 +103,57 @@ if (patients.length !== 1) {
 }
 
 console.log("\nOK: mappers corrieron sin excepciones y la dedup funciona.");
+
+// --- Turnos / Evoluciones (2026-12-17) ---
+
+const turnoEjemplo: PegasusTurno = {
+  IdTurno: 5001,
+  FechaHora: "2026-12-20T10:00:00",
+  IdEstado: 1,
+  EstadoNombre: "Confirmado",
+  IdSede: 3,
+  SedeNombre: "Ruiz Huidobro",
+  IdEspecialidad: 6,
+  EspecialidadNombre: "Diagnostico x imagenes",
+  IdProfesional: 55,
+  ProfesionalNombre: "Gianoni Laura",
+  IdPaciente: 117823,
+  IdHub: "pet_a1b2c3",
+  PacienteNombre: "Bamba guzman",
+  Notas: null,
+};
+
+const appointment = mapTurnoToAppointment(turnoEjemplo);
+console.log("\n=== Appointment (turno) ===");
+console.log(`status: ${appointment.status}, participantes: ${appointment.participant.length}`);
+if (appointment.status !== "booked") {
+  console.error(`FALLO: se esperaba status "booked" para EstadoNombre "Confirmado", dio "${appointment.status}"`);
+  process.exit(1);
+}
+if (appointment.participant.length !== 3) {
+  console.error(`FALLO: se esperaban 3 participantes (paciente, profesional, sede), dio ${appointment.participant.length}`);
+  process.exit(1);
+}
+
+const evolucionEjemplo: PegasusEvolucion = {
+  IdEvolucion: 8001,
+  Fecha: "2026-12-18T14:30:00",
+  TipoNombre: "Evolucion clinica",
+  EvolucionRaw: "<p><strong>Control</strong><br>Buena evolucion.</p>",
+  EvolucionTexto: "Control. Buena evolucion.",
+  IdProfesional: 55,
+  ProfesionalNombre: "Gianoni Laura",
+  IdPaciente: 117823,
+  IdHub: "pet_a1b2c3",
+  PacienteNombre: "Bamba guzman",
+};
+
+const composition = mapEvolucionToComposition(evolucionEjemplo);
+console.log("\n=== Composition (evolucion) ===");
+console.log(`status: ${composition.status}, title: ${composition.title}`);
+if (!composition.section?.[0]?.text?.div.includes("Buena evolucion")) {
+  console.error("FALLO: el HTML de EvolucionRaw no llego a la Narrative de la seccion");
+  process.exit(1);
+}
+
+console.log("\nOK: mappers de turnos/evoluciones corrieron sin excepciones.");

@@ -65,6 +65,15 @@ const ordenBase = {
   Adjuntos: [
     "https://panda.pegasusvet-his.com.ar/_files/repositorio/a2748316-x.pdf",
   ],
+  AdjuntosDetalle: [
+    {
+      IdAdjunto: 7001,
+      Nombre: "Ecografia abdominal.pdf",
+      Url: "https://panda.pegasusvet-his.com.ar/_files/repositorio/a2748316-x.pdf",
+      UrlConToken:
+        "https://api-panda.aplicacionmedica.site/api/adjuntos/7001?token=mock-token",
+    },
+  ],
 };
 
 const ordenNoOspan = {
@@ -154,6 +163,86 @@ app.get("/api/ordenesmedicas/:id", (req, res) => {
     return res.json(ordenBase);
   }
   res.status(404).json({ error: "no encontrada" });
+});
+
+// -----------------------------------------------------------------------
+// Turnos / Evoluciones (2026-12-17) -- namespace propio /api/pacientes/...,
+// NO /api/ordenesmedicas/pacientes/... (ver nota en pegasusTypes.ts).
+// -----------------------------------------------------------------------
+
+const turnoBase = {
+  IdTurno: 5001,
+  FechaHora: "2026-12-20T10:00:00",
+  IdEstado: 1,
+  EstadoNombre: "Confirmado",
+  IdAgenda: 12,
+  AgendaNombre: "Agenda Gianoni manana",
+  IdSede: 3,
+  SedeNombre: "Ruiz Huidobro",
+  IdEspecialidad: 6,
+  EspecialidadNombre: "Diagnostico x imagenes",
+  IdProfesional: 55,
+  ProfesionalNombre: "Gianoni Laura",
+  IdPaciente: 117823,
+  IdHub: "pet_a1b2c3d4e5f6789",
+  PacienteNombre: "Bamba guzman",
+  IdTutor: 9001,
+  TutorNombre: "Galan, Mariana",
+  TutorDocumento: 29317482,
+  Notas: null,
+};
+
+// Estado mutable simple, mismo criterio que estadoActualOrden36988 --
+// permite ver el versionado de turnos en accion entre dos syncs.
+let estadoActualTurno5001 = 1;
+
+app.get("/api/pacientes/:idPaciente/turnos", (req, res) => {
+  const id = Number(req.params.idPaciente);
+  if (id !== 117823) {
+    return res.json({ cantidad: 0, truncado: false, turnos: [] });
+  }
+  estadoActualTurno5001 = estadoActualTurno5001 === 1 ? 3 : 1;
+  const turno = {
+    ...turnoBase,
+    IdEstado: estadoActualTurno5001,
+    EstadoNombre: estadoActualTurno5001 === 1 ? "Confirmado" : "Realizado",
+  };
+  res.json({ cantidad: 1, truncado: false, turnos: [turno] });
+});
+
+const evolucionBase = {
+  IdEvolucion: 8001,
+  Fecha: "2026-12-18T14:30:00",
+  IdTipo: 1,
+  TipoNombre: "Evolucion clinica",
+  EvolucionRaw: "<p><strong>Control post-quirurgico</strong><br>Buena evolucion, sin signos de infeccion.</p>",
+  EvolucionTexto: "Control post-quirurgico. Buena evolucion, sin signos de infeccion.",
+  IdProfesional: 55,
+  ProfesionalNombre: "Gianoni Laura",
+  IdPaciente: 117823,
+  IdHub: "pet_a1b2c3d4e5f6789",
+  PacienteNombre: "Bamba guzman",
+};
+
+const evolucionInterna = {
+  ...evolucionBase,
+  IdEvolucion: 8002,
+  Fecha: "2026-12-18T20:00:00",
+  IdTipo: 2,
+  TipoNombre: "Pase de guardia",
+  EvolucionRaw: "<p>Paciente internado, control cada 6hs.</p>",
+  EvolucionTexto: "Paciente internado, control cada 6hs.",
+};
+
+app.get("/api/pacientes/:idPaciente/evoluciones", (req, res) => {
+  const id = Number(req.params.idPaciente);
+  if (id !== 117823) {
+    return res.json({ cantidad: 0, truncado: false, evoluciones: [] });
+  }
+  const tipo = req.query.tipo ? String(req.query.tipo) : undefined;
+  const todas = [evolucionBase, evolucionInterna];
+  const evoluciones = tipo ? todas.filter((e) => e.TipoNombre === tipo) : todas;
+  res.json({ cantidad: evoluciones.length, truncado: false, evoluciones });
 });
 
 app.listen(PORT, () => {
