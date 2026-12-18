@@ -18,14 +18,17 @@ import {
   getPool,
   obtenerEstudiosPaciente,
   obtenerOrdenPorId,
+  obtenerTurnosPaciente,
+  obtenerEvolucionesPaciente,
   listarMascotasDeTutor,
   mascotaPerteneceATutor,
+  resolverIdPacientePegasus,
   buscarTutoresPorDocumento,
   type PadronPacienteConTutor,
   type OrdenMedicaActualRow,
 } from "./deps";
 import { solicitarCodigo, verificarCodigo, requiereSesion } from "./auth";
-import { mapearOrden, urlAdjuntoOriginal } from "./mapping";
+import { mapearOrden, mapearTurno, mapearEvolucion, urlAdjuntoOriginal } from "./mapping";
 
 export const appAsociadoRouter = Router();
 
@@ -132,6 +135,43 @@ appAsociadoRouter.get("/ordenes/:id", requiereSesion, asyncH(async (req, res) =>
   const encontrada = await cargarOrdenDelAsociado(req.params.id, req.asociado!.relatedPersonId);
   if (!encontrada) return res.status(404).json({ error: "Orden no encontrada" });
   res.json({ ...mapearOrden(encontrada.orden), origen: encontrada.fuente });
+}));
+
+/* ---------------- Turnos y Evoluciones (2026-12-17) ----------------
+   Mismo criterio local-first/vivo que Mis Resultados, pero Pegasus pide
+   estos dos endpoints por `IdPaciente`, no por `id_hub` -- se resuelve de
+   la primera orden médica ya sincronizada (ver resolverIdPacientePegasus
+   en deps.ts). Si la mascota no tiene ninguna orden todavía, no hay forma
+   de resolverlo: se devuelve una lista vacía con
+   `origen: "sin-id-paciente"` en vez de un error, para que la app lo
+   explique en pantalla en vez de mostrar "no pudimos cargar".
+
+   OJO: la app ya tenía una funcionalidad de "Turnos" (reservar un turno
+   nuevo, `GET/POST /turnos`), sin relación con esto -- por eso la ruta
+   acá es `/turnos-pegasus`, no `/turnos`. */
+appAsociadoRouter.get("/mascotas/:idHub/turnos-pegasus", requiereSesion, asyncH(async (req, res) => {
+  const mascota = await mascotaPerteneceATutor(req.params.idHub, req.asociado!.relatedPersonId);
+  if (!mascota) return res.status(404).json({ error: "Mascota no encontrada" });
+
+  const idPaciente = await resolverIdPacientePegasus(mascota.id_hub);
+  if (!idPaciente) return res.json({ origen: "sin-id-paciente", turnos: [] });
+
+  const r = await obtenerTurnosPaciente({ idPaciente });
+  res.json({ origen: r.fuente, turnos: r.turnos.map((t) => ({ ...mapearTurno(t), origen: r.fuente })) });
+}));
+
+appAsociadoRouter.get("/mascotas/:idHub/evoluciones", requiereSesion, asyncH(async (req, res) => {
+  const mascota = await mascotaPerteneceATutor(req.params.idHub, req.asociado!.relatedPersonId);
+  if (!mascota) return res.status(404).json({ error: "Mascota no encontrada" });
+
+  const idPaciente = await resolverIdPacientePegasus(mascota.id_hub);
+  if (!idPaciente) return res.json({ origen: "sin-id-paciente", evoluciones: [] });
+
+  const r = await obtenerEvolucionesPaciente({ idPaciente });
+  res.json({
+    origen: r.fuente,
+    evoluciones: r.evoluciones.map((e) => ({ ...mapearEvolucion(e), origen: r.fuente })),
+  });
 }));
 
 /**

@@ -19,6 +19,8 @@
    ========================================================= */
 
 import type { OrdenMedicaActualRow } from "../persistence/ordenMedicaRepo";
+import type { TurnoActualRow } from "../persistence/turnoRepo";
+import type { EvolucionActualRow } from "../persistence/evolucionRepo";
 import type { PegasusOrdenMedica } from "../adapters/pegasus/pegasusTypes";
 
 export interface OrdenApp {
@@ -118,6 +120,74 @@ export function mapearOrden(input: OrdenMedicaActualRow | PegasusOrdenMedica): O
     }),
     tieneInforme: !!resultadoHtml,
     actualizadoEn: fila.synced_at ?? null,
+  };
+}
+
+/* =========================================================
+   TURNOS Y EVOLUCIONES (2026-12-17)
+   Mismo criterio que las órdenes: objeto plano para el celular, fuente
+   `raw_pegasus`/columnas de la fila `*_actual` (no el `fhir_resource`
+   Appointment/Composition -- la app no consume FHIR).
+
+   OJO: la app YA tenía una funcionalidad de "Turnos" (reservar un turno
+   nuevo en la cartilla, MVP, `api.turnos()`/`api.crearTurno()`) sin
+   relación con esto. Para no pisarla, estos se llaman "turnos de Pegasus"
+   en el código y la ruta es `/turnos-pegasus`, no `/turnos`.
+   ========================================================= */
+
+export interface TurnoApp {
+  id: number;
+  idHub: string | null;
+  fecha: string | null;
+  estadoNombre: string;
+  sede: string | null;
+  especialidad: string | null;
+  profesional: string | null;
+  agenda: string | null;
+  notas: string | null;
+  origen?: "local" | "vivo";
+  actualizadoEn?: string | null;
+}
+
+export function mapearTurno(t: TurnoActualRow): TurnoApp {
+  return {
+    id: Number(t.id_turno),
+    idHub: t.id_hub ?? null,
+    fecha: t.fecha_hora ?? null,
+    estadoNombre: texto(t.estado_nombre) || "—",
+    sede: texto(t.sede_nombre) || null,
+    especialidad: texto(t.especialidad_nombre) || null,
+    profesional: texto(t.profesional_nombre) || null,
+    agenda: texto(t.agenda_nombre) || null,
+    notas: texto(t.raw_pegasus?.Notas) || null,
+    actualizadoEn: t.synced_at ?? null,
+  };
+}
+
+export interface EvolucionApp {
+  id: number;
+  idHub: string | null;
+  fecha: string | null;
+  tipoNombre: string;
+  profesional: string | null;
+  // HTML de Pegasus tal cual (EvolucionRaw -- fuente de verdad, vale sobre
+  // EvolucionTexto ante cualquier diferencia, según la doc de Pegasus). La
+  // app lo sanea client-side con el mismo sanitizador que EvoOrdenMedica,
+  // nunca lo inserta crudo.
+  contenidoHtml: string;
+  origen?: "local" | "vivo";
+  actualizadoEn?: string | null;
+}
+
+export function mapearEvolucion(e: EvolucionActualRow): EvolucionApp {
+  return {
+    id: Number(e.id_evolucion),
+    idHub: e.id_hub ?? null,
+    fecha: e.fecha ?? null,
+    tipoNombre: texto(e.tipo_nombre) || "—",
+    profesional: texto(e.profesional_nombre) || null,
+    contenidoHtml: texto(e.raw_pegasus?.EvolucionRaw, e.raw_pegasus?.EvolucionTexto),
+    actualizadoEn: e.synced_at ?? null,
   };
 }
 

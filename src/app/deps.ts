@@ -19,10 +19,25 @@ import {
 } from "../adapters/padron/padronQueries";
 import type { PadronPacienteConTutor } from "../adapters/padron/padronTypes";
 import { obtenerEstudiosPaciente, obtenerOrdenPorId } from "../services/estudios";
+import { obtenerTurnosPaciente } from "../services/turnos";
+import { obtenerEvolucionesPaciente } from "../services/evoluciones";
 import type { OrdenMedicaActualRow } from "../persistence/ordenMedicaRepo";
+import type { TurnoActualRow } from "../persistence/turnoRepo";
+import type { EvolucionActualRow } from "../persistence/evolucionRepo";
 
-export { getPool, obtenerEstudiosPaciente, obtenerOrdenPorId };
-export type { PadronPacienteConTutor, OrdenMedicaActualRow };
+export {
+  getPool,
+  obtenerEstudiosPaciente,
+  obtenerOrdenPorId,
+  obtenerTurnosPaciente,
+  obtenerEvolucionesPaciente,
+};
+export type {
+  PadronPacienteConTutor,
+  OrdenMedicaActualRow,
+  TurnoActualRow,
+  EvolucionActualRow,
+};
 
 /** El tutor tal como lo necesita el login (subconjunto de related_person). */
 export interface TutorRow {
@@ -113,4 +128,19 @@ export async function mascotaPerteneceATutor(
   // número y la sesión lo lleva como string.
   if (idPadron(mascota.related_person_id) !== idPadron(relatedPersonId)) return null;
   return mascota;
+}
+
+/**
+ * Turnos y Evoluciones (2026-12-17) se piden a Pegasus por `IdPaciente`,
+ * nunca por `id_hub` -- y el padrón no tiene ese campo (es un id interno
+ * de Pegasus, sin relación con el padrón de OSPAN). Mismo criterio que el
+ * back office: se resuelve de la primera orden médica ya sincronizada de
+ * esa mascota. Si todavía no se sincronizó ninguna orden de ella, no hay
+ * forma de resolverlo y se devuelve `null` (la ruta lo traduce en una
+ * respuesta vacía con `origen: "sin-id-paciente"`, no en un error).
+ */
+export async function resolverIdPacientePegasus(idHub: string): Promise<number | null> {
+  const r = await obtenerEstudiosPaciente({ idHub });
+  const id = r.ordenes[0]?.id_paciente;
+  return id != null ? Number(id) : null;
 }
