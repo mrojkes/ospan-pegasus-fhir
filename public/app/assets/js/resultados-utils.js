@@ -20,6 +20,23 @@ window.ResultadosUtils = (function () {
   }
 
   /**
+   * Estado de un TURNO (no de una orden): Pegasus todavía no tiene
+   * confirmada una tabla de códigos para esto (a diferencia de las
+   * órdenes, que sí la tienen), así que se adivina por el texto de
+   * `estadoNombre` -- mismo criterio que `adivinarStatus()` del backend
+   * (`appointment.ts`). Puramente de presentación: no se usa para
+   * decidir nada, solo para pintar el chip de un color razonable.
+   */
+  function estadoTurno(nombre) {
+    const n = String(nombre || "").toLowerCase();
+    if (n.includes("cancel")) return { label: nombre || "Cancelado", cls: "status-chip--cancelada" };
+    if (n.includes("ausente") || n.includes("no-show") || n.includes("no show")) return { label: nombre || "Ausente", cls: "status-chip--cancelada" };
+    if (n.includes("realizad") || n.includes("atendid")) return { label: nombre || "Realizado", cls: "status-chip--realizada" };
+    if (n.includes("confirmad")) return { label: nombre || "Confirmado", cls: "status-chip--pendiente" };
+    return { label: nombre || "—", cls: "status-chip--otro" };
+  }
+
+  /**
    * El HTML de Pegasus es de presentación (br, p, h4, strong, ul/li,
    * tablas). Lo dejamos pasar pero quitamos scripts, handlers y
    * cualquier tag que no sea de formato, por si el sistema de origen
@@ -76,5 +93,5 @@ window.ResultadosUtils = (function () {
     return "file";
   }
 
-  return { estado, sanitizeHtml, isEmptyValue, tipoAdjunto };
+  return { estado, estadoTurno, sanitizeHtml, isEmptyValue, tipoAdjunto };
 })();

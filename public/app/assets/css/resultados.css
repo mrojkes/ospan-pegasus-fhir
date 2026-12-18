@@ -73,13 +73,24 @@
   color: var(--brand-primary-dark);
 }
 
-/* ---- ítem de orden en la lista ---- */
+/* ---- ítem de orden (o evolución) en la lista ----
+   .orden-item se reusa tal cual para el botón de "ver evolución" (misma
+   posición del chevron); como ahí el elemento es un <button>, no un <a>,
+   hace falta además sacarle el estilo nativo de botón del navegador. */
 .orden-item {
   display: block;
   text-decoration: none;
   color: inherit;
   position: relative;
   padding-right: 36px;
+}
+button.orden-item {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
 }
 .orden-item .entity-chevron {
   position: absolute; right: 14px; top: 50%;

@@ -290,6 +290,49 @@ window.MOCK_ORDENES = [
 ];
 
 /* =========================================================
+   MOCK DATA — Turnos y Evoluciones de Pegasus (2026-12-17)
+   Misma forma que GET /api/app/mascotas/:idHub/turnos-pegasus y
+   .../evoluciones. OJO: no confundir con MOCK_TURNOS (más abajo), que es
+   para "reservar un turno nuevo", otra funcionalidad sin relación.
+   ========================================================= */
+window.MOCK_TURNOS_PEGASUS = [
+  {
+    id: 5001, idHub: "pet_a1b2c3d4e5f6a7b",
+    fecha: "2026-09-02T16:00:00", estadoNombre: "Confirmado",
+    sede: "Vet. Palermo Centro", especialidad: "Diagnóstico por imágenes",
+    profesional: "Dr. Pablo Ferreyra", agenda: "Imágenes — tarde", notas: null,
+  },
+  {
+    id: 5002, idHub: "pet_a1b2c3d4e5f6a7b",
+    fecha: "2026-08-21T10:30:00", estadoNombre: "Realizado",
+    sede: "Vet. Palermo Centro", especialidad: "Clínica general",
+    profesional: "Dra. Laura Méndez", agenda: "Clínica — mañana",
+    notas: "Control anual.",
+  },
+  {
+    id: 5003, idHub: "pet_b2c3d4e5f6a7b8c",
+    fecha: "2026-07-14T11:00:00", estadoNombre: "Realizado",
+    sede: "Patitas Felices", especialidad: "Clínica general",
+    profesional: "Dra. Carla Sosa", agenda: "Clínica", notas: null,
+  },
+];
+
+window.MOCK_EVOLUCIONES = [
+  {
+    id: 8001, idHub: "pet_a1b2c3d4e5f6a7b",
+    fecha: "2026-08-21T11:15:00", tipoNombre: "Evolucion clinica",
+    profesional: "Dra. Laura Méndez",
+    contenidoHtml: "<p>Paciente alerta, buen estado general. Se controla peso (12.4kg) y temperatura (38.2°C).</p><p>Se indica continuar con dieta actual.</p>",
+  },
+  {
+    id: 8002, idHub: "pet_a1b2c3d4e5f6a7b",
+    fecha: "2026-09-02T16:30:00", tipoNombre: "Evolucion clinica",
+    profesional: "Dr. Pablo Ferreyra",
+    contenidoHtml: "<p>Se realiza radiografía de cadera. Paciente colabora bien, sin sedación.</p>",
+  },
+];
+
+/* =========================================================
    MOCK — Declaración jurada (FHIR Questionnaire)
    Copia reducida del recurso que sirve el backend, para que la
    pantalla funcione en modo demo sin conexión.

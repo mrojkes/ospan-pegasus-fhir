@@ -140,6 +140,28 @@ window.AppApi = (function () {
     return request("GET", "/ordenes/" + encodeURIComponent(id));
   }
 
+  // ---------- Turnos y Evoluciones de Pegasus (2026-12-17) ----------
+  // OJO: la app ya tenía `turnos()`/`crearTurno()` más abajo (reservar un
+  // turno nuevo, otra funcionalidad sin relación con esto). Estos son los
+  // turnos YA cargados en Pegasus (visitas pasadas o agendadas) y las
+  // evoluciones (historia clínica en texto libre) de la mascota -- mismo
+  // origen que "Mis Resultados".
+  async function turnosPegasusDeMascota(idHub) {
+    if (isMock()) {
+      await delay(250);
+      return { origen: "mock", turnos: (window.MOCK_TURNOS_PEGASUS || []).filter((t) => t.idHub === idHub) };
+    }
+    return request("GET", "/mascotas/" + encodeURIComponent(idHub) + "/turnos-pegasus");
+  }
+
+  async function evolucionesDeMascota(idHub) {
+    if (isMock()) {
+      await delay(250);
+      return { origen: "mock", evoluciones: (window.MOCK_EVOLUCIONES || []).filter((e) => e.idHub === idHub) };
+    }
+    return request("GET", "/mascotas/" + encodeURIComponent(idHub) + "/evoluciones");
+  }
+
   /**
    * Descarga el adjunto con el header de sesión y devuelve una URL local
    * (blob) para mostrarlo. Así el token nunca viaja en la URL — que se ve
@@ -378,6 +400,7 @@ window.AppApi = (function () {
     ApiError, isMock, isLoggedIn, logout, requireSession,
     solicitarCodigo, verificarCodigo, me, findMascota,
     ordenesDeMascota, orden, adjuntoBlobUrl, revocarAdjunto,
+    turnosPegasusDeMascota, evolucionesDeMascota,
     historial, contrato, directorio, tokenAtencion,
     config, cartilla, prestador, disponibilidad,
     autorizaciones, crearAutorizacion,
