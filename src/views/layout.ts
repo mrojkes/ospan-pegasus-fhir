@@ -125,6 +125,28 @@ ${bodyHtml}
 </html>`;
 }
 
+/**
+ * Badge generico por TEXTO del estado, para recursos que todavia no
+ * tienen una tabla de codigos confirmada con Pegasus (turnos) -- a
+ * diferencia de `estadoBadge`, que esta calibrado a los 7 codigos
+ * documentados de ordenes medicas. Mismo criterio de adivinanza por
+ * substring que `adivinarStatus` en fhir/mappers/appointment.ts.
+ */
+export function badgePorTexto(estadoNombre: string): string {
+  const t = estadoNombre
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  const clase = t.includes("cancel")
+    ? "danger"
+    : t.includes("realizad") || t.includes("atendid") || t.includes("confirmad")
+      ? "ok"
+      : t.includes("ausente") || t.includes("no-show") || t.includes("no show")
+        ? "danger"
+        : "warn";
+  return `<span class="badge ${clase}">${escapeHtml(estadoNombre)}</span>`;
+}
+
 export function estadoBadge(idEstado: number, estadoNombre: string): string {
   const clase =
     idEstado === 3 || idEstado === 5

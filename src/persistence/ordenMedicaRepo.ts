@@ -2,6 +2,7 @@ import { getPool } from "./db";
 import type { PegasusOrdenMedica } from "../adapters/pegasus/pegasusTypes";
 import type { Bundle } from "../fhir/types/r4";
 import { mapOrdenToBundle } from "../fhir/mappers/bundle";
+import { stringifyCanonico } from "./canonico";
 
 const SOURCE_SYSTEM = "pegasus-panda";
 
@@ -101,31 +102,6 @@ interface FilaParaReprocesar {
   version: number;
   raw_pegasus: PegasusOrdenMedica;
   fhir_bundle: Bundle;
-}
-
-/**
- * JSON.stringify "canonico": ordena las claves de cada objeto de forma
- * recursiva. Postgres (columna `jsonb`) NO conserva el orden original de
- * las claves de un objeto al guardarlo -- así que comparar por texto un
- * Bundle recien calculado en JS contra uno que volvio de la base con un
- * JSON.stringify comun casi siempre da "distinto" aunque el contenido sea
- * identico. Los arrays si conservan su orden (son semanticamente
- * distintos si cambia el orden), por eso solo se ordenan los objetos.
- */
-function stringifyCanonico(valor: unknown): string {
-  const ordenar = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(ordenar);
-    if (v !== null && typeof v === "object") {
-      const claves = Object.keys(v as Record<string, unknown>).sort();
-      const objetoOrdenado: Record<string, unknown> = {};
-      for (const clave of claves) {
-        objetoOrdenado[clave] = ordenar((v as Record<string, unknown>)[clave]);
-      }
-      return objetoOrdenado;
-    }
-    return v;
-  };
-  return JSON.stringify(ordenar(valor));
 }
 
 /**

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { escapeHtml, estadoBadge, renderPage } from "../views/layout";
+import { badgePorTexto, escapeHtml, estadoBadge, renderPage } from "../views/layout";
 import { extraerPartes } from "../views/bundleHelpers";
 import { sincronizarPorFecha } from "../services/syncPorFecha";
 import {
@@ -9,6 +9,7 @@ import {
   reportePorProfesional,
   listOrdenesPorProfesional,
 } from "../persistence/ordenMedicaRepo";
+import { listHistorialPorTurno } from "../persistence/turnoRepo";
 import {
   buscarPacientePorDocumentoTutor,
   buscarPacientePorIdHub,
@@ -16,7 +17,11 @@ import {
   PacienteEncontrado,
 } from "../services/patientSearch";
 import { obtenerEstudiosPaciente, obtenerOrdenPorId } from "../services/estudios";
+import { obtenerTurnosPaciente } from "../services/turnos";
+import { obtenerEvolucionesPaciente } from "../services/evoluciones";
 import type { OrdenMedicaActualRow } from "../persistence/ordenMedicaRepo";
+import type { TurnoActualRow } from "../persistence/turnoRepo";
+import type { EvolucionActualRow } from "../persistence/evolucionRepo";
 
 export const backOfficeRouter = Router();
 
@@ -305,6 +310,7 @@ backOfficeRouter.get("/back-office/estudios", async (req, res) => {
   }
 
   let bodyHtml = "";
+  let idPacienteResuelto: string | undefined = idPaciente;
   try {
     const resultado = await obtenerEstudiosPaciente({
       idHub,
@@ -312,6 +318,15 @@ backOfficeRouter.get("/back-office/estudios", async (req, res) => {
       tutorDocumento,
       fresh,
     });
+
+    // Los endpoints de turnos/evoluciones (GET /api/pacientes/{idPaciente}/...)
+    // solo aceptan IdPaciente de Pegasus, nunca id_hub. Si no vino por query
+    // (ej: se buscó solo por id_hub), se toma del id_paciente de la primera
+    // orden ya sincronizada -- todas las órdenes de una misma búsqueda son
+    // de la misma mascota (ver renderPacienteHeader).
+    if (!idPacienteResuelto && resultado.ordenes[0]?.id_paciente) {
+      idPacienteResuelto = String(resultado.ordenes[0].id_paciente);
+    }
 
     const refreshParams = new URLSearchParams(
       req.query as Record<string, string>
@@ -332,6 +347,8 @@ backOfficeRouter.get("/back-office/estudios", async (req, res) => {
       ${(
         await Promise.all(resultado.ordenes.map((o) => renderOrdenCard(o)))
       ).join("")}
+      ${await renderSeccionTurnos(idPacienteResuelto, fresh)}
+      ${await renderSeccionEvoluciones(idPacienteResuelto, fresh)}
     `;
   } catch (err) {
     bodyHtml = `<div class="error">Error obteniendo estudios: ${escapeHtml(
@@ -341,6 +358,149 @@ backOfficeRouter.get("/back-office/estudios", async (req, res) => {
 
   res.send(renderPage("Estudios", bodyHtml, "/back-office/pacientes"));
 });
+
+/**
+ * Sección "Turnos" de la ficha de estudios (2026-12-17). Aislada en su
+ * propio try/catch para que un problema puntual consultando Pegasus acá
+ * no tire abajo el resto de la ficha (órdenes ya se mostraron arriba).
+ */
+async function renderSeccionTurnos(
+  idPaciente: string | undefined,
+  fresh: boolean
+): Promise<string> {
+  try {
+    const resultado = await obtenerTurnosPaciente({ idPaciente, fresh });
+    if (resultado.fuente === "sin-id-paciente") {
+      return `
+        <div class="card">
+          <h3>Turnos</h3>
+          <p class="muted">No se pudo determinar el IdPaciente de Pegasus para esta mascota (buscá por documento del tutor o nombre para traerlo) -- sin eso no se pueden pedir los turnos.</p>
+        </div>`;
+    }
+    return `
+      <div class="card">
+        <h3>Turnos</h3>
+        <p class="muted">
+          Fuente: ${resultado.fuente === "local" ? "base local" : "consulta en vivo a Pegasus, recién persistida"}
+          ${resultado.nuevasVersiones ? ` · ${resultado.nuevasVersiones} versión(es) nueva(s)` : ""}
+        </p>
+        ${
+          resultado.turnos.length === 0
+            ? '<p class="muted">No hay turnos para este paciente.</p>'
+            : (await Promise.all(resultado.turnos.map((t) => renderTurnoCard(t)))).join("")
+        }
+      </div>`;
+  } catch (err) {
+    return `<div class="error">Error obteniendo turnos: ${escapeHtml(
+      err instanceof Error ? err.message : String(err)
+    )}</div>`;
+  }
+}
+
+async function renderTurnoCard(t: TurnoActualRow): Promise<string> {
+  const historial = await listHistorialPorTurno(t.id_turno);
+  const historialHtml =
+    historial.length > 1
+      ? `<details>
+          <summary>Historial de estados (${historial.length} versión(es))</summary>
+          <table>
+            <thead><tr><th>Versión</th><th>Estado</th><th>Sincronizado</th></tr></thead>
+            <tbody>
+              ${historial
+                .map(
+                  (h: any) => `<tr>
+                    <td>${h.version}</td>
+                    <td>${badgePorTexto(h.estado_nombre)}</td>
+                    <td class="muted">${escapeHtml(new Date(h.synced_at).toLocaleString("es-AR"))}</td>
+                  </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </details>`
+      : "";
+
+  return `
+    <div class="card">
+      <h3 style="text-transform:none;color:var(--text);font-size:15px;">
+        Turno #${t.id_turno} ${badgePorTexto(t.estado_nombre)}
+      </h3>
+      <p class="muted">
+        ${escapeHtml(t.fecha_hora ? new Date(t.fecha_hora).toLocaleString("es-AR") : "-")}
+        · Sede: ${escapeHtml(t.sede_nombre ?? "-")}
+        · Especialidad: ${escapeHtml(t.especialidad_nombre ?? "-")}
+        · Profesional: ${escapeHtml(t.profesional_nombre ?? "-")}
+        ${t.raw_pegasus.Notas ? `· Notas: ${escapeHtml(t.raw_pegasus.Notas)}` : ""}
+      </p>
+      ${historialHtml}
+    </div>`;
+}
+
+/**
+ * Sección "Evoluciones" (historia clínica en texto libre). No todas son
+ * sobre la mascota -- hay notas internas del personal mezcladas, por eso
+ * cada tarjeta muestra bien visible el `TipoNombre` de Pegasus (ver
+ * pegasusTypes.ts) en vez de asumir cuáles mostrar.
+ */
+async function renderSeccionEvoluciones(
+  idPaciente: string | undefined,
+  fresh: boolean
+): Promise<string> {
+  try {
+    const resultado = await obtenerEvolucionesPaciente({ idPaciente, fresh });
+    if (resultado.fuente === "sin-id-paciente") {
+      return `
+        <div class="card">
+          <h3>Evoluciones</h3>
+          <p class="muted">No se pudo determinar el IdPaciente de Pegasus para esta mascota -- sin eso no se pueden pedir las evoluciones.</p>
+        </div>`;
+    }
+    return `
+      <div class="card">
+        <h3>Evoluciones</h3>
+        <p class="muted">
+          Fuente: ${resultado.fuente === "local" ? "base local" : "consulta en vivo a Pegasus, recién persistida"}
+          ${resultado.nuevasVersiones ? ` · ${resultado.nuevasVersiones} versión(es) nueva(s)` : ""}
+        </p>
+        ${
+          resultado.evoluciones.length === 0
+            ? '<p class="muted">No hay evoluciones para este paciente.</p>'
+            : resultado.evoluciones.map((e) => renderEvolucionCard(e)).join("")
+        }
+      </div>`;
+  } catch (err) {
+    return `<div class="error">Error obteniendo evoluciones: ${escapeHtml(
+      err instanceof Error ? err.message : String(err)
+    )}</div>`;
+  }
+}
+
+function renderEvolucionCard(e: EvolucionActualRow): string {
+  const dialogId = `evo-${e.id_evolucion}`;
+  const fecha = e.fecha ? new Date(e.fecha).toLocaleString("es-AR") : "-";
+  // EvolucionRaw viene de Pegasus ya como HTML de presentación (mismo
+  // criterio de confianza que EvoOrdenMedica/EvoOrdenMedicaResultados en
+  // renderOrdenCard) -- se inserta tal cual dentro del dialog.
+  const raw = e.raw_pegasus;
+  return `
+    <div class="card">
+      <h3 style="text-transform:none;color:var(--text);font-size:15px;">
+        <span class="badge neutral">${escapeHtml(e.tipo_nombre)}</span>
+      </h3>
+      <p class="muted">
+        ${escapeHtml(fecha)}
+        · Profesional: ${escapeHtml(e.profesional_nombre ?? "-")}
+      </p>
+      <button type="button" class="btn secondary" onclick="document.getElementById('${dialogId}').showModal()">Ver evolución</button>
+      <dialog id="${dialogId}" class="detalle-dialog">
+        <div class="dialog-inner">
+          <form method="dialog"><button type="submit" class="dialog-close" aria-label="Cerrar">&times;</button></form>
+          <h3 style="margin-top:0;">${escapeHtml(e.tipo_nombre)} · ${escapeHtml(fecha)}</h3>
+          <div class="evo-block">${raw.EvolucionRaw}</div>
+        </div>
+      </dialog>
+    </div>`;
+}
 
 /**
  * Detalle de UNA orden puntual por su `IdOrdenMedica` (2026-09-03) -- el
@@ -465,17 +625,21 @@ async function renderOrdenCard(o: OrdenMedicaActualRow): Promise<string> {
        </dialog>`
     : "";
 
+  // El mapper (documentReference.ts) ya prioriza UrlConToken (descarga
+  // autenticada) cuando la orden trae AdjuntosDetalle -- acá solo se
+  // muestra el título (Nombre) si vino, para no mostrar siempre "Ver PDF".
   const adjuntosHtml = partes.documentRefs
     .map((d) => {
       const url = d.content[0]?.attachment.url ?? "#";
+      const titulo = d.content[0]?.attachment.title;
       const esImagen = (d.content[0]?.attachment.contentType ?? "").startsWith(
         "image/"
       );
       return esImagen
-        ? `<a class="adjunto-link" href="${escapeHtml(url)}" target="_blank" rel="noopener">
-             <img src="${escapeHtml(url)}" alt="adjunto" style="max-width:120px;max-height:120px;border-radius:6px;border:1px solid #e2e5ea;display:block;" />
+        ? `<a class="adjunto-link" href="${escapeHtml(url)}" target="_blank" rel="noopener" title="${escapeHtml(titulo ?? "")}">
+             <img src="${escapeHtml(url)}" alt="${escapeHtml(titulo ?? "adjunto")}" style="max-width:120px;max-height:120px;border-radius:6px;border:1px solid #e2e5ea;display:block;" />
            </a>`
-        : `<a class="adjunto-link btn secondary" href="${escapeHtml(url)}" target="_blank" rel="noopener">Ver PDF</a>`;
+        : `<a class="adjunto-link btn secondary" href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(titulo || "Ver PDF")}</a>`;
     })
     .join("");
 

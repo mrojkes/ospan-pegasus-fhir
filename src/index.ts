@@ -2,6 +2,7 @@ import cors from "cors";
 import express from "express";
 import { env } from "./config/env";
 import { ordenesMedicasRouter } from "./routes/ordenesMedicas";
+import { turnosEvolucionesRouter } from "./routes/turnosEvoluciones";
 import { backOfficeRouter } from "./routes/backOffice";
 import { montarAppAsociado } from "./app";
 
@@ -17,6 +18,7 @@ app.get("/health", (_req, res) => {
 app.get("/", (_req, res) => res.redirect("/back-office"));
 
 app.use(ordenesMedicasRouter);
+app.use(turnosEvolucionesRouter);
 app.use(backOfficeRouter);
 
 // App Asociado: API en /api/app/* y la PWA en /app/*

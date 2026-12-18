@@ -9,6 +9,10 @@ import type {
   PegasusOrdenesPorPacienteResponse,
   PegasusPacientesPorDocumentoQuery,
   PegasusPacientesPorDocumentoResponse,
+  PegasusTurnosQuery,
+  PegasusTurnosResponse,
+  PegasusEvolucionesQuery,
+  PegasusEvolucionesResponse,
 } from "./pegasusTypes";
 
 /**
@@ -167,5 +171,47 @@ export async function fetchOrdenesPorPaciente(
   });
   return pegasusFetch<PegasusOrdenesPorPacienteResponse>(
     `/api/ordenesmedicas/pacientes/${query.idPaciente}/ordenes${qs}`
+  );
+}
+
+/**
+ * GET /api/pacientes/{idPaciente}/turnos
+ * OJO: namespace propio, /api/pacientes/..., NO
+ * /api/ordenesmedicas/pacientes/... (ver nota en pegasusTypes.ts).
+ */
+export async function fetchTurnosPaciente(
+  query: PegasusTurnosQuery
+): Promise<PegasusTurnosResponse> {
+  if (!query.idPaciente) {
+    throw new PegasusApiError("idPaciente es obligatorio", 400);
+  }
+  const qs = buildQueryString({
+    desde: query.desde,
+    hasta: query.hasta,
+    cobertura: query.cobertura,
+    top: query.top,
+  });
+  return pegasusFetch<PegasusTurnosResponse>(
+    `/api/pacientes/${query.idPaciente}/turnos${qs}`
+  );
+}
+
+/**
+ * GET /api/pacientes/{idPaciente}/evoluciones
+ */
+export async function fetchEvolucionesPaciente(
+  query: PegasusEvolucionesQuery
+): Promise<PegasusEvolucionesResponse> {
+  if (!query.idPaciente) {
+    throw new PegasusApiError("idPaciente es obligatorio", 400);
+  }
+  const qs = buildQueryString({
+    desde: query.desde,
+    hasta: query.hasta,
+    tipo: query.tipo,
+    top: query.top,
+  });
+  return pegasusFetch<PegasusEvolucionesResponse>(
+    `/api/pacientes/${query.idPaciente}/evoluciones${qs}`
   );
 }

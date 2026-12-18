@@ -26,6 +26,23 @@ export const PEGASUS_ESTADOS: Record<PegasusEstadoCodigo, string> = {
   7: "Duplicado",
 };
 
+/**
+ * Adjunto de una orden, version "detalle" (agregado 2026-12-17, ya en
+ * produccion). Convive con el array viejo `Adjuntos` (string[], URLs
+ * directas al repositorio, SIN token) -- ese no cambia en nada. Lo nuevo
+ * es `UrlConToken`: baja el archivo autenticado con el mismo Bearer token
+ * de la API, en vez del link directo al repositorio (que se abre sin
+ * ninguna credencial). Se prioriza `UrlConToken` en los mappers/back
+ * office; el array viejo queda como fallback si por lo que sea un
+ * adjunto no trae detalle.
+ */
+export interface PegasusAdjuntoDetalle {
+  IdAdjunto?: number;
+  Nombre?: string | null;
+  Url?: string | null; // equivalente al link directo (sin token) de `Adjuntos`
+  UrlConToken: string; // descarga autenticada -- preferir siempre esta
+}
+
 export interface PegasusOrdenMedicaItem {
   IdOrdenMedicaItem: number;
   IdOrdenMedica?: number;
@@ -80,6 +97,11 @@ export interface PegasusOrdenMedica {
   ImporteTotal: number;
   Items: PegasusOrdenMedicaItem[];
   Adjuntos: string[];
+  /** Detalle de los mismos adjuntos (2026-12-17): identificados, con
+   * nombre y con `UrlConToken` (descarga autenticada). Opcional porque
+   * las ordenes ya sincronizadas antes de este cambio, o traidas desde un
+   * HIS que todavia no lo soporte, pueden no traerlo. */
+  AdjuntosDetalle?: PegasusAdjuntoDetalle[];
 }
 
 export interface PegasusOrdenesMedicasListResponse {
@@ -173,4 +195,97 @@ export interface PegasusOrdenesPorPacienteResponse {
   cantidad: number;
   truncado?: boolean;
   ordenes: PegasusOrdenMedica[];
+}
+
+/**
+ * GET /api/pacientes/{idPaciente}/turnos
+ * GET /api/pacientes/{idPaciente}/evoluciones
+ *
+ * Dos endpoints nuevos (comunicados por Marcelo 2026-12-17, ya en
+ * produccion, mismo token que el resto de la API). OJO: la URL es
+ * /api/pacientes/{idPaciente}/... -- un namespace propio, NO
+ * /api/ordenesmedicas/pacientes/{idPaciente}/... (ese es el de ordenes,
+ * existente). Alcanzan solo a mascotas con IdHub cargado (mascotas de
+ * OSPAN) y de esas traen todo lo que tengan -- a diferencia del historial
+ * de ordenes por paciente, que existe justamente para mascotas SIN IdHub.
+ *
+ * La doc no se pudo leer directo (esta en un panel con login propio de
+ * Marcelo); el shape de abajo sale de su descripcion en texto, con los
+ * mismos nombres de campo que ya usa el resto de la API (PascalCase,
+ * IdHub, Id<Entidad>/<Entidad>Nombre) -- A CONFIRMAR contra una respuesta
+ * real la primera vez que se use (ver README, "Supuestos a confirmar").
+ */
+export interface PegasusTurno {
+  IdTurno: number;
+  FechaHora: string; // ISO local, sin timezone explicito (igual que Fecha en ordenes)
+  IdEstado: number; // tabla de estados propia de turnos -- a confirmar con Pegasus
+  EstadoNombre: string;
+  IdAgenda?: number;
+  AgendaNombre?: string;
+  IdSede?: number; // Pegasus lo llama "sede" aca; en ordenes medicas el campo equivalente es IdSucursal/SucursalNombre
+  SedeNombre?: string;
+  IdEspecialidad?: number;
+  EspecialidadNombre?: string;
+  IdProfesional?: number;
+  ProfesionalNombre?: string;
+  IdPaciente: number;
+  IdHub: string; // siempre presente -- este endpoint solo alcanza mascotas con IdHub
+  PacienteNombre?: string;
+  IdTutor?: number;
+  TutorNombre?: string;
+  TutorDocumento?: number | null;
+  Notas?: string | null;
+}
+
+export interface PegasusTurnosQuery {
+  idPaciente: number | string;
+  desde?: string; // AAAA-MM-DD
+  hasta?: string; // AAAA-MM-DD
+  cobertura?: number;
+  top?: number;
+}
+
+export interface PegasusTurnosResponse {
+  cantidad: number;
+  truncado?: boolean;
+  turnos: PegasusTurno[];
+}
+
+/**
+ * Evolucion = historia clinica en texto libre. El texto viaja DOS veces:
+ * `EvolucionRaw` es el HTML tal como esta guardado en Panda (fuente de
+ * verdad -- vale ante cualquier diferencia) y `EvolucionTexto` es el mismo
+ * contenido sin etiquetas, ya limpio para mostrar/buscar. No todas son
+ * sobre la mascota: hay notas internas del personal (ej. "pase de
+ * guardia", "cierre de turno") mezcladas con las clinicas -- se
+ * distinguen por `TipoNombre` (el parametro `tipo` de la query pide un
+ * solo tipo). Este backend no asume cual es cual (no hay un enum
+ * confirmado todavia): se muestran todas con su `TipoNombre` visible.
+ */
+export interface PegasusEvolucion {
+  IdEvolucion: number;
+  Fecha: string;
+  IdTipo?: number;
+  TipoNombre: string;
+  EvolucionRaw: string; // HTML original -- fuente de verdad ante cualquier diferencia
+  EvolucionTexto: string; // mismo contenido sin HTML, para lectura/busqueda
+  IdProfesional?: number;
+  ProfesionalNombre?: string;
+  IdPaciente: number;
+  IdHub: string; // siempre presente -- este endpoint solo alcanza mascotas con IdHub
+  PacienteNombre?: string;
+}
+
+export interface PegasusEvolucionesQuery {
+  idPaciente: number | string;
+  desde?: string;
+  hasta?: string;
+  tipo?: string; // acota a un solo TipoNombre
+  top?: number;
+}
+
+export interface PegasusEvolucionesResponse {
+  cantidad: number;
+  truncado?: boolean;
+  evoluciones: PegasusEvolucion[];
 }

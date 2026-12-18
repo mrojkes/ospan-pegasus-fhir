@@ -217,6 +217,63 @@ export interface DocumentReference extends DomainResource {
   context?: { related?: Reference[] };
 }
 
+export interface Location extends DomainResource {
+  resourceType: "Location";
+  identifier?: Identifier[];
+  status?: "active" | "suspended" | "inactive";
+  name?: string;
+  type?: CodeableConcept[];
+}
+
+export type AppointmentStatus =
+  | "proposed"
+  | "pending"
+  | "booked"
+  | "arrived"
+  | "fulfilled"
+  | "cancelled"
+  | "noshow"
+  | "entered-in-error"
+  | "checked-in"
+  | "waitlist";
+
+export interface AppointmentParticipant {
+  actor?: Reference;
+  required?: "required" | "optional" | "information-only";
+  status: "accepted" | "declined" | "tentative" | "needs-action";
+}
+
+export interface Appointment extends DomainResource {
+  resourceType: "Appointment";
+  identifier?: Identifier[];
+  status: AppointmentStatus;
+  serviceType?: CodeableConcept[];
+  specialty?: CodeableConcept[];
+  description?: string;
+  start?: string;
+  end?: string;
+  comment?: string;
+  participant: AppointmentParticipant[];
+}
+
+export interface CompositionSection {
+  title?: string;
+  code?: CodeableConcept;
+  text?: Narrative;
+}
+
+export interface Composition extends DomainResource {
+  resourceType: "Composition";
+  identifier?: Identifier[];
+  status: "preliminary" | "final" | "amended" | "entered-in-error";
+  type: CodeableConcept;
+  subject?: Reference;
+  date: string;
+  author?: Reference[];
+  title: string;
+  section?: CompositionSection[];
+}
+
 export type AnyResource =
   | Patient
   | RelatedPerson
@@ -226,7 +283,10 @@ export type AnyResource =
   | ServiceRequest
   | Observation
   | DiagnosticReport
-  | DocumentReference;
+  | DocumentReference
+  | Location
+  | Appointment
+  | Composition;
 
 export interface BundleEntry {
   fullUrl?: string;
