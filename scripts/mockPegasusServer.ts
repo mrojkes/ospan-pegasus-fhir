@@ -70,11 +70,19 @@ const ordenBase = {
       IdAdjunto: 7001,
       Nombre: "Ecografia abdominal.pdf",
       Url: "https://panda.pegasusvet-his.com.ar/_files/repositorio/a2748316-x.pdf",
-      UrlConToken:
-        "https://api-panda.aplicacionmedica.site/api/adjuntos/7001?token=mock-token",
+      // Shape real confirmada 2026-12-18 contra producción: un endpoint de
+      // la propia API (mismo host que PEGASUS_BASE_URL), SIN token en la
+      // query string -- exige el header Authorization: Bearer <token>,
+      // igual que cualquier otro endpoint (ver ruta de abajo, que simula
+      // exactamente el 401 real).
+      UrlConToken: `http://localhost:${PORT}/api/ordenesmedicas/36988/adjuntos/7001`,
     },
   ],
 };
+
+// Token que este mock exige para servir adjuntos -- en la vida real es
+// PEGASUS_TOKEN (el mismo que ya se usa para toda la API).
+const MOCK_TOKEN = "mock-token-e2e";
 
 const ordenNoOspan = {
   ...ordenBase,
@@ -243,6 +251,22 @@ app.get("/api/pacientes/:idPaciente/evoluciones", (req, res) => {
   const todas = [evolucionBase, evolucionInterna];
   const evoluciones = tipo ? todas.filter((e) => e.TipoNombre === tipo) : todas;
   res.json({ cantidad: evoluciones.length, truncado: false, evoluciones });
+});
+
+// Simula el endpoint real de descarga de adjunto "con token": exige
+// Authorization: Bearer <token> como header, no como query string. El
+// mensaje de error replica textual el que devolvió Pegasus real
+// (encontrado probando en Replit el 2026-12-18).
+app.get("/api/ordenesmedicas/:id/adjuntos/:idAdjunto", (req, res) => {
+  const auth = req.header("Authorization") ?? "";
+  if (auth !== `Bearer ${MOCK_TOKEN}`) {
+    return res.status(401).json({
+      estado: "error",
+      mensaje: "Falta el header 'Authorization: Bearer <token>'.",
+    });
+  }
+  res.setHeader("Content-Type", "application/pdf");
+  res.send(Buffer.from("%PDF-1.4 mock adjunto de prueba"));
 });
 
 app.listen(PORT, () => {
