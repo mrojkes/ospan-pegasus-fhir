@@ -1,7 +1,9 @@
 import { Router } from "express";
+import { env } from "../config/env";
 import { badgePorTexto, escapeHtml, estadoBadge, renderPage } from "../views/layout";
 import { extraerPartes } from "../views/bundleHelpers";
 import { sincronizarPorFecha } from "../services/syncPorFecha";
+import { fetchAdjuntoBinario, PegasusApiError } from "../adapters/pegasus/pegasusClient";
 import {
   historialSyncRuns,
   listHistorialPorOrden,
@@ -27,6 +29,22 @@ export const backOfficeRouter = Router();
 
 function hoyISO(): string {
   return new Date().toISOString().slice(0, 10);
+}
+
+// `UrlConToken` (AdjuntosDetalle, 2026-12-17) exige el mismo Bearer token
+// que el resto de la API de Pegasus -- un <a href> o <img src> directo del
+// navegador no puede mandar ese header, así que estas URLs nunca se
+// linkean directo: se linkean a la ruta de proxy de abajo, que las pide
+// server-side con el token y las retransmite. El link directo viejo
+// (`Adjuntos`, otro host, sin auth) sigue funcionando como siempre.
+function esUrlPegasusConToken(url: string): boolean {
+  return url.startsWith(`${env.pegasusBaseUrl}/`);
+}
+
+function hrefAdjunto(url: string): string {
+  return esUrlPegasusConToken(url)
+    ? `/back-office/adjuntos/proxy?url=${encodeURIComponent(url)}`
+    : url;
 }
 
 // ---------------------------------------------------------------------
@@ -630,7 +648,8 @@ async function renderOrdenCard(o: OrdenMedicaActualRow): Promise<string> {
   // muestra el título (Nombre) si vino, para no mostrar siempre "Ver PDF".
   const adjuntosHtml = partes.documentRefs
     .map((d) => {
-      const url = d.content[0]?.attachment.url ?? "#";
+      const urlOriginal = d.content[0]?.attachment.url ?? "#";
+      const url = hrefAdjunto(urlOriginal);
       const titulo = d.content[0]?.attachment.title;
       const esImagen = (d.content[0]?.attachment.contentType ?? "").startsWith(
         "image/"
@@ -846,4 +865,41 @@ backOfficeRouter.get("/back-office/reportes/profesional", async (req, res) => {
       "/back-office/reportes"
     )
   );
+});
+
+// ---------------------------------------------------------------------
+// Proxy de adjuntos con token (2026-12-18)
+// ---------------------------------------------------------------------
+// Ver nota de fetchAdjuntoBinario (pegasusClient.ts): UrlConToken exige el
+// header Authorization: Bearer <token>, que un <a>/<img> del navegador no
+// puede mandar. Esta ruta la pide del lado del servidor y retransmite el
+// binario tal cual, con el mismo content-type que devolvió Pegasus.
+backOfficeRouter.get("/back-office/adjuntos/proxy", async (req, res) => {
+  const url = req.query.url ? String(req.query.url) : "";
+  if (!url) {
+    res.status(400).send("Falta el parámetro url");
+    return;
+  }
+  try {
+    const adjunto = await fetchAdjuntoBinario(url);
+    if (adjunto.status < 200 || adjunto.status >= 300) {
+      res
+        .status(502)
+        .send(
+          `Pegasus respondió ${adjunto.status} al pedir este adjunto. Probá de nuevo o avisá si se repite.`
+        );
+      return;
+    }
+    res.setHeader(
+      "Content-Type",
+      adjunto.contentType ?? "application/octet-stream"
+    );
+    res.send(Buffer.from(adjunto.body));
+  } catch (err) {
+    if (err instanceof PegasusApiError) {
+      res.status(err.status === 400 ? 400 : 502).send(err.message);
+      return;
+    }
+    res.status(502).send("No se pudo descargar el adjunto de Pegasus.");
+  }
 });

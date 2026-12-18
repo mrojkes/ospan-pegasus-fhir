@@ -215,3 +215,37 @@ export async function fetchEvolucionesPaciente(
     `/api/pacientes/${query.idPaciente}/evoluciones${qs}`
   );
 }
+
+/**
+ * Descarga el binario de un adjunto cuya URL exige el mismo Bearer token
+ * que el resto de la API -- la `UrlConToken` de `AdjuntosDetalle` (agregado
+ * 2026-12-17). A pesar del nombre, NO es un link ya autenticado que se
+ * pueda poner directo en un `href`/`src` del navegador: Pegasus devuelve
+ * 401 con `Falta el header 'Authorization: Bearer <token>'.` si se abre
+ * sin el header (confirmado contra producción el 2026-12-18). Por eso el
+ * back office nunca linkea esta URL directo -- la pide ACA, server-side,
+ * con el token, y la retransmite (ver ruta de proxy en `backOffice.ts`).
+ *
+ * Para no quedar como un proxy abierto a cualquier URL, solo se permite
+ * una URL que empiece exactamente con el mismo host configurado en
+ * `PEGASUS_BASE_URL` -- cualquier otra cosa se rechaza antes del fetch.
+ */
+export async function fetchAdjuntoBinario(url: string): Promise<{
+  status: number;
+  contentType: string | null;
+  body: ArrayBuffer;
+}> {
+  if (!url.startsWith(`${env.pegasusBaseUrl}/`)) {
+    throw new PegasusApiError(
+      "URL de adjunto fuera del host de Pegasus configurado",
+      400
+    );
+  }
+  const res = await fetch(url, { headers: buildHeaders() });
+  const body = await res.arrayBuffer();
+  return {
+    status: res.status,
+    contentType: res.headers.get("content-type"),
+    body,
+  };
+}

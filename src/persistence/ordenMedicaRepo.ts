@@ -3,6 +3,7 @@ import type { PegasusOrdenMedica } from "../adapters/pegasus/pegasusTypes";
 import type { Bundle } from "../fhir/types/r4";
 import { mapOrdenToBundle } from "../fhir/mappers/bundle";
 import { stringifyCanonico } from "./canonico";
+import { fetchOrdenMedicaById } from "../adapters/pegasus/pegasusClient";
 
 const SOURCE_SYSTEM = "pegasus-panda";
 
@@ -160,6 +161,90 @@ export async function reprocesarBundles(): Promise<{
   }
 
   return { revisadas: rows.length, actualizadas };
+}
+
+interface FilaCandidataBackfill {
+  source_system: string;
+  id_orden_medica: number;
+  version: number;
+  id_hub: string | null;
+}
+
+/**
+ * Backfill puntual para el 2026-12-17 (AdjuntosDetalle/UrlConToken): a
+ * diferencia de `reprocesarBundles`, acá SÍ hace falta volver a pegarle a
+ * Pegasus en vivo -- las órdenes sincronizadas ANTES de que Pegasus
+ * empezara a mandar `AdjuntosDetalle` simplemente no tienen ese campo en
+ * su `raw_pegasus` guardado, así que no hay nada que "reprocesar" a partir
+ * de lo que ya tenemos: `upsertVersionSiCambio` nunca las vuelve a tocar
+ * en un sync normal porque su `IdEstado` no cambió (encontrado el
+ * 2026-12-18 probando contra producción con la orden #51863, que seguía
+ * usando el link viejo sin token después de desplegar el mapper nuevo).
+ *
+ * Candidatas: la versión actual de cada orden que tiene adjuntos pero
+ * todavía no tiene `AdjuntosDetalle` en su `raw_pegasus`. Para cada una,
+ * pide la orden de nuevo a Pegasus (en vivo) y, si el JSON crudo cambió,
+ * actualiza `raw_pegasus` Y recalcula `fhir_bundle` EN EL LUGAR -- mismo
+ * criterio que `reprocesarBundles`: no es un cambio de estado clínico de
+ * la orden, es información nueva disponible sobre una orden ya existente,
+ * así que no suma una versión nueva al historial.
+ *
+ * Pensado para correrse una sola vez (`npm run backfill-adjuntos`) después
+ * de desplegar este cambio; una segunda corrida no debería encontrar nada
+ * más para actualizar salvo que Pegasus siga activando el campo de a
+ * poco en más órdenes viejas.
+ */
+export async function backfillAdjuntosDetalle(): Promise<{
+  revisadas: number;
+  actualizadas: number;
+  errores: number;
+}> {
+  const pool = getPool();
+  const { rows } = await pool.query<FilaCandidataBackfill>(
+    `select source_system, id_orden_medica, version, id_hub
+     from fhir_repo.orden_medica_actual
+     where raw_pegasus -> 'AdjuntosDetalle' is null
+       and jsonb_array_length(coalesce(raw_pegasus -> 'Adjuntos', '[]'::jsonb)) > 0`
+  );
+
+  let actualizadas = 0;
+  let errores = 0;
+  for (const fila of rows) {
+    let fresca: PegasusOrdenMedica;
+    try {
+      fresca = await fetchOrdenMedicaById(
+        fila.id_orden_medica,
+        fila.id_hub ?? undefined
+      );
+    } catch (err) {
+      // Una orden puntual que falle (404, timeout) no debe frenar el resto
+      // del backfill -- se puede reintentar sola despues.
+      errores++;
+      continue;
+    }
+
+    if (!fresca.AdjuntosDetalle || fresca.AdjuntosDetalle.length === 0) {
+      // Pegasus todavia no activo el campo para esta orden en particular.
+      continue;
+    }
+
+    const bundleFresco = mapOrdenToBundle(fresca);
+    await pool.query(
+      `update fhir_repo.orden_medica_snapshot
+       set raw_pegasus = $1, fhir_bundle = $2
+       where source_system = $3 and id_orden_medica = $4 and version = $5`,
+      [
+        JSON.stringify(fresca),
+        JSON.stringify(bundleFresco),
+        fila.source_system,
+        fila.id_orden_medica,
+        fila.version,
+      ]
+    );
+    actualizadas++;
+  }
+
+  return { revisadas: rows.length, actualizadas, errores };
 }
 
 export interface OrdenMedicaActualRow {

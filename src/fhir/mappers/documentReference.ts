@@ -60,9 +60,19 @@ export function mapDocumentReferences(
   });
 
   if (orden.AdjuntosDetalle && orden.AdjuntosDetalle.length > 0) {
-    return orden.AdjuntosDetalle.map((a, idx) =>
-      base(idx, a.UrlConToken || a.Url || "", a.Nombre)
-    );
+    return orden.AdjuntosDetalle.map((a, idx) => {
+      const url = a.UrlConToken || a.Url || "";
+      // UrlConToken es un endpoint de API (ej. /api/ordenesmedicas/64848/
+      // adjuntos/172342), sin extension de archivo en la URL -- a
+      // diferencia del link directo viejo (Adjuntos), que sí termina en
+      // .pdf/.jpg. Por eso acá adivinamos el tipo también por el nombre
+      // del archivo (a.Nombre) cuando la URL sola no alcanza.
+      const doc = base(idx, url, a.Nombre);
+      if (!doc.content[0].attachment.contentType && a.Nombre) {
+        doc.content[0].attachment.contentType = guessContentType(a.Nombre);
+      }
+      return doc;
+    });
   }
 
   return (orden.Adjuntos ?? []).map((url, idx) => base(idx, url));
